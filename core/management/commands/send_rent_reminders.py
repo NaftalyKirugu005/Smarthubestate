@@ -1,15 +1,16 @@
 from datetime import timedelta
 
-from django.core.mail import send_mail
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from core.billing import lease_balance, next_due_date
 from core.models import Lease, Notification
+from core.notifications import notify
 
 
 class Command(BaseCommand):
-    help = "Email tenants whose rent is overdue or due soon."
+    help = "Email (and text) tenants whose rent is overdue or due soon."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -35,9 +36,14 @@ class Command(BaseCommand):
             reminder = self.build_reminder(lease, today, options["upcoming_days"])
             if reminder is None:
                 continue
-            subject, body = reminder
+            subject, body, sms_text = reminder
             outcome = self.deliver(
-                lease.tenant.user, subject, body, options["cooldown_days"], options["dry_run"]
+                lease.tenant.user,
+                subject,
+                body,
+                sms_text,
+                options["cooldown_days"],
+                options["dry_run"],
             )
             counts[outcome] = counts.get(outcome, 0) + 1
 
@@ -65,14 +71,11 @@ class Command(BaseCommand):
                 f"please let your landlord know.\n\n"
                 f"SmartEstateHub"
             )
-            return subject, body
+            sms = f"SmartEstateHub: rent for {unit} is overdue. KES {balance:,.0f} outstanding. Please pay soon."
+            return subject, body, sms[:160]
 
         due = next_due_date(lease, today)
-        if (
-            due
-            and (due - today).days <= upcoming_days
-            and (paid - expected) < lease.rent_amount
-        ):
+        if due and (due - today).days <= upcoming_days and (paid - expected) < lease.rent_amount:
             subject = f"Rent due soon: {unit}"
             body = (
                 f"Hello {name},\n\n"
@@ -80,12 +83,14 @@ class Command(BaseCommand):
                 f"is due on {due:%d %B %Y}.\n\n"
                 f"Thank you,\nSmartEstateHub"
             )
-            return subject, body
+            sms = f"SmartEstateHub: rent of KES {lease.rent_amount:,.0f} for {unit} is due on {due:%d %b}."
+            return subject, body, sms[:160]
         return None
 
-    def deliver(self, user, subject, body, cooldown_days, dry_run):
-        if not user.email:
-            return "skipped_no_email"
+    def deliver(self, user, subject, body, sms_text, cooldown_days, dry_run):
+        can_text = settings.SMS_ENABLED and user.phone
+        if not user.email and not can_text:
+            return "skipped_no_contact"
 
         since = timezone.now() - timedelta(days=cooldown_days)
         if Notification.objects.filter(
@@ -94,23 +99,10 @@ class Command(BaseCommand):
             return "skipped_recent"
 
         if dry_run:
-            self.stdout.write(f"[dry run] would email {user.email}: {subject}")
+            self.stdout.write(f"[dry run] would notify {user.username}: {subject}")
             return "would_send"
 
-        notification = Notification.objects.create(
-            recipient=user,
-            channel=Notification.Channel.EMAIL,
-            subject=subject,
-            message=body,
-        )
-        try:
-            send_mail(subject, body, None, [user.email])
-            notification.status = Notification.Status.SENT
-            notification.sent_at = timezone.now()
-            outcome = "sent"
-        except Exception as error:
-            notification.status = Notification.Status.FAILED
-            self.stderr.write(f"Could not email {user.email}: {error}")
-            outcome = "failed"
-        notification.save()
-        return outcome
+        results = notify(user, subject, body, sms_text=sms_text)
+        if any(item.status == Notification.Status.SENT for item in results):
+            return "sent"
+        return "failed"

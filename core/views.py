@@ -1,14 +1,25 @@
+import csv
+from datetime import date
 from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView
 from django.core.exceptions import PermissionDenied
-from django.db.models import Count
+from django.http import HttpResponse
+from django.db.models import Count, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 
 from .billing import lease_balance, next_due_date
+from .notifications import (
+    notify_comment,
+    notify_request_created,
+    notify_request_updated,
+    send_payment_receipt,
+    send_welcome,
+)
 from .people import caretakers_of
 from .forms import (
     BootstrapPasswordChangeForm,
@@ -161,6 +172,7 @@ def tenant_create(request):
     form = TenantRegistrationForm(request.POST or None, landlord=request.user)
     if request.method == "POST" and form.is_valid():
         tenant, lease, password = form.save()
+        send_welcome(request, tenant.user)
         messages.success(
             request,
             f"{tenant} registered in {lease.unit}. Username: {tenant.user.username}, "
@@ -194,6 +206,7 @@ def payment_create(request):
         payment = form.save(commit=False)
         payment.recorded_by = request.user
         payment.save()
+        send_payment_receipt(request, payment)
         messages.success(request, f"Recorded KES {payment.amount} from {payment.lease.tenant}.")
         return redirect("payment_list")
     context = {"form": form, "has_leases": form.fields["lease"].queryset.exists()}
@@ -237,6 +250,7 @@ def maintenance_create(request):
         new_request.tenant = tenant
         new_request.unit = lease.unit
         new_request.save()
+        notify_request_created(request, new_request)
         messages.success(request, "Your request has been submitted.")
         return redirect("maintenance_detail", pk=new_request.pk)
     return render(request, "core/maintenance_form.html", {"form": form, "lease": lease})
@@ -258,11 +272,14 @@ def maintenance_detail(request, pk):
                 comment.request = item
                 comment.author = request.user
                 comment.save()
+                notify_comment(request, item, comment)
                 return redirect("maintenance_detail", pk=item.pk)
         elif action == "update" and can_manage:
+            old_status, old_assignee = item.status, item.assigned_to_id
             update_form = MaintenanceUpdateForm(request.POST, instance=item, user=request.user)
             if update_form.is_valid():
                 update_form.save()
+                notify_request_updated(request, item, old_status, old_assignee)
                 messages.success(request, "Request updated.")
                 return redirect("maintenance_detail", pk=item.pk)
 
@@ -304,6 +321,7 @@ def caretaker_create(request):
     form = CaretakerCreateForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         user, password = form.save(request.user)
+        send_welcome(request, user)
         messages.success(
             request,
             f"{user.get_full_name()} added as a caretaker. Username: {user.username}, "
@@ -478,3 +496,133 @@ def payment_delete(request, pk):
         "cancel_url": reverse("payment_list"),
     }
     return render(request, "core/confirm.html", context)
+
+def parse_month(value):
+    """Turn '2026-11' into the first day of that month. Defaults to this month."""
+    try:
+        year, month = value.split("-")
+        return date(int(year), int(month), 1)
+    except (ValueError, AttributeError):
+        return timezone.localdate().replace(day=1)
+
+
+def shift_month(first, step):
+    index = first.year * 12 + (first.month - 1) + step
+    return date(index // 12, index % 12 + 1, 1)
+
+
+def safe_cell(value):
+    """Stops spreadsheet programs from treating text as a formula."""
+    text = str(value)
+    return "'" + text if text.startswith(("=", "+", "-", "@")) else text
+
+
+def month_payments(user, first):
+    return Payment.objects.filter(
+        lease__unit__rental_property__landlord=user,
+        paid_on__gte=first,
+        paid_on__lt=shift_month(first, 1),
+    )
+
+
+def arrears_rows(user):
+    leases = Lease.objects.filter(
+        unit__rental_property__landlord=user, is_active=True
+    ).select_related("tenant__user", "unit__rental_property")
+    rows = []
+    for lease in leases:
+        expected, paid, balance = lease_balance(lease)
+        if balance > 0:
+            rows.append({"lease": lease, "expected": expected, "paid": paid, "balance": balance})
+    rows.sort(key=lambda row: row["balance"], reverse=True)
+    return rows
+
+
+@role_required(User.Role.LANDLORD)
+def reports(request):
+    first = parse_month(request.GET.get("month", ""))
+    payments = month_payments(request.user, first)
+    grouped = (
+        payments.values("lease__unit__rental_property__name")
+        .annotate(total=Sum("amount"), count=Count("id"))
+        .order_by("lease__unit__rental_property__name")
+    )
+    by_property = [
+        {"name": row["lease__unit__rental_property__name"], "total": row["total"], "count": row["count"]}
+        for row in grouped
+    ]
+    active = Lease.objects.filter(unit__rental_property__landlord=request.user, is_active=True)
+    unit_count = Unit.objects.filter(rental_property__landlord=request.user).count()
+    occupied = active.count()
+    arrears = arrears_rows(request.user)
+    context = {
+        "month_value": f"{first:%Y-%m}",
+        "month_label": f"{first:%B %Y}",
+        "prev_value": f"{shift_month(first, -1):%Y-%m}",
+        "next_value": f"{shift_month(first, 1):%Y-%m}",
+        "total_collected": payments.aggregate(total=Sum("amount"))["total"] or 0,
+        "payment_count": payments.count(),
+        "expected_monthly": active.aggregate(total=Sum("rent_amount"))["total"] or 0,
+        "unit_count": unit_count,
+        "occupied_count": occupied,
+        "occupancy": round(occupied * 100 / unit_count) if unit_count else 0,
+        "by_property": by_property,
+        "arrears": arrears,
+        "total_owed": sum((row["balance"] for row in arrears), 0),
+    }
+    return render(request, "core/reports.html", context)
+
+
+@role_required(User.Role.LANDLORD)
+def payments_csv(request):
+    first = parse_month(request.GET.get("month", ""))
+    payments = month_payments(request.user, first).select_related(
+        "lease__tenant__user", "lease__unit__rental_property"
+    ).order_by("paid_on")
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="payments-{first:%Y-%m}.csv"'
+    response.write("\ufeff")
+    writer = csv.writer(response)
+    writer.writerow(
+        ["Date paid", "Property", "Unit", "Tenant", "Rent month", "Amount (KES)", "Method", "Reference"]
+    )
+    for p in payments:
+        writer.writerow(
+            [
+                p.paid_on,
+                safe_cell(p.lease.unit.rental_property.name),
+                safe_cell(p.lease.unit.unit_number),
+                safe_cell(p.lease.tenant),
+                f"{p.period:%Y-%m}",
+                p.amount,
+                p.get_method_display(),
+                safe_cell(p.reference),
+            ]
+        )
+    return response
+
+
+@role_required(User.Role.LANDLORD)
+def arrears_csv(request):
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="arrears-{timezone.localdate():%Y-%m-%d}.csv"'
+    response.write("\ufeff")
+    writer = csv.writer(response)
+    writer.writerow(
+        ["Property", "Unit", "Tenant", "Phone", "Monthly rent (KES)", "Due so far (KES)", "Paid (KES)", "Owed (KES)"]
+    )
+    for row in arrears_rows(request.user):
+        lease = row["lease"]
+        writer.writerow(
+            [
+                safe_cell(lease.unit.rental_property.name),
+                safe_cell(lease.unit.unit_number),
+                safe_cell(lease.tenant),
+                safe_cell(lease.tenant.user.phone),
+                lease.rent_amount,
+                row["expected"],
+                row["paid"],
+                row["balance"],
+            ]
+        )
+    return response

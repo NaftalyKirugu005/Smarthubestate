@@ -33,4 +33,7 @@ urlpatterns = [
     path("landlord/units/<int:pk>/delete/", views.unit_delete, name="unit_delete"),
     path("landlord/payments/<int:pk>/edit/", views.payment_edit, name="payment_edit"),
     path("landlord/payments/<int:pk>/delete/", views.payment_delete, name="payment_delete"),
+    path("landlord/reports/", views.reports, name="reports"),
+    path("landlord/reports/payments.csv", views.payments_csv, name="payments_csv"),
+    path("landlord/reports/arrears.csv", views.arrears_csv, name="arrears_csv"),
 ]

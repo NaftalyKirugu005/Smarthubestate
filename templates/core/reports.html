@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Reports &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+  <h1 class="h3 m-0">Reports</h1>
+  <form method="get" class="d-flex gap-2 align-items-center">
+    <a href="?month={{ prev_value }}" class="btn btn-outline-secondary btn-sm">&larr;</a>
+    <input type="month" name="month" value="{{ month_value }}" class="form-control form-control-sm" style="width: 11rem;">
+    <button type="submit" class="btn btn-primary btn-sm">Show</button>
+    <a href="?month={{ next_value }}" class="btn btn-outline-secondary btn-sm">&rarr;</a>
+  </form>
+</div>
+<p class="text-body-secondary">Payments received in {{ month_label }}.</p>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Collected</div>
+    <div class="fs-4 fw-semibold">KES {{ total_collected|floatformat:"2g" }}</div>
+    <div class="small text-body-secondary">{{ payment_count }} payment{{ payment_count|pluralize }}</div>
+  </div></div></div>
+  <div class="col-6 col-lg-3"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Expected monthly rent</div>
+    <div class="fs-4 fw-semibold">KES {{ expected_monthly|floatformat:"2g" }}</div>
+    <div class="small text-body-secondary">from active leases</div>
+  </div></div></div>
+  <div class="col-6 col-lg-3"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Occupancy</div>
+    <div class="fs-4 fw-semibold">{{ occupancy }}%</div>
+    <div class="small text-body-secondary">{{ occupied_count }} of {{ unit_count }} units</div>
+  </div></div></div>
+  <div class="col-6 col-lg-3"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Rent owed now</div>
+    <div class="fs-4 fw-semibold{% if total_owed > 0 %} text-danger{% endif %}">KES {{ total_owed|floatformat:"2g" }}</div>
+    <div class="small text-body-secondary">{{ arrears|length }} tenant{{ arrears|length|pluralize }} behind</div>
+  </div></div></div>
+</div>
+
+<div class="d-flex flex-wrap gap-2 mb-4">
+  <a href="{% url 'payments_csv' %}?month={{ month_value }}" class="btn btn-outline-primary btn-sm">Download payments (CSV)</a>
+  <a href="{% url 'arrears_csv' %}" class="btn btn-outline-primary btn-sm">Download arrears (CSV)</a>
+</div>
+
+<h2 class="h5">Collected by property</h2>
+<ul class="list-group mb-4">
+  {% for row in by_property %}
+    <li class="list-group-item d-flex justify-content-between">
+      <span>{{ row.name }} <span class="text-body-secondary">&middot; {{ row.count }} payment{{ row.count|pluralize }}</span></span>
+      <span class="fw-semibold">KES {{ row.total|floatformat:"2g" }}</span>
+    </li>
+  {% empty %}
+    <li class="list-group-item text-body-secondary">No payments were received in {{ month_label }}.</li>
+  {% endfor %}
+</ul>
+
+<h2 class="h5">Behind on rent</h2>
+<ul class="list-group">
+  {% for row in arrears %}
+    <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+      <div>
+        <div class="fw-semibold"><a href="{% url 'tenant_detail' row.lease.tenant.pk %}" class="text-decoration-none">{{ row.lease.tenant }}</a></div>
+        <div class="small text-body-secondary">{{ row.lease.unit }} &middot; paid KES {{ row.paid|floatformat:"2g" }} of KES {{ row.expected|floatformat:"2g" }} due</div>
+      </div>
+      <span class="badge text-bg-danger">KES {{ row.balance|floatformat:"2g" }}</span>
+    </li>
+  {% empty %}
+    <li class="list-group-item text-body-secondary">Nobody is behind.</li>
+  {% endfor %}
+</ul>
+{% endblock %}
