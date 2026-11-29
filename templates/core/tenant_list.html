@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Tenants &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <h1 class="h3 m-0">Tenants</h1>
+  <a href="{% url 'tenant_create' %}" class="btn btn-primary">Register tenant</a>
+</div>
+
+<div class="list-group">
+  {% for lease in leases %}
+    <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
+      <div>
+        <div class="fw-semibold"><a href="{% url 'tenant_detail' lease.tenant.pk %}" class="text-decoration-none">{{ lease.tenant }}</a></div>
+        <div class="small text-body-secondary">
+          {{ lease.unit }} &middot; KES {{ lease.rent_amount }} per month, due on day {{ lease.due_day }}
+        </div>
+      </div>
+      {% if lease.is_active %}
+        <span class="badge text-bg-success">Active</span>
+      {% else %}
+        <span class="badge text-bg-secondary">Ended</span>
+      {% endif %}
+    </div>
+  {% empty %}
+    <div class="list-group-item text-body-secondary">No tenants yet. Click "Register tenant" to add one.</div>
+  {% endfor %}
+</div>
+{% endblock %}

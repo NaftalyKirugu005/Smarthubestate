@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Payments &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <h1 class="h3 m-0">Payments</h1>
+  <a href="{% url 'payment_create' %}" class="btn btn-primary">Record payment</a>
+</div>
+
+<h2 class="h5">Behind on rent</h2>
+<div class="list-group mb-4">
+  {% for row in arrears %}
+    <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
+      <div>
+        <div class="fw-semibold">{{ row.lease.tenant }}</div>
+        <div class="small text-body-secondary">
+          {{ row.lease.unit }} &middot; paid KES {{ row.paid }} of KES {{ row.expected }} due so far
+        </div>
+      </div>
+      <span class="badge text-bg-danger">KES {{ row.balance }} owed</span>
+    </div>
+  {% empty %}
+    <div class="list-group-item text-body-secondary">Nobody is behind. All active leases are up to date.</div>
+  {% endfor %}
+</div>
+
+<h2 class="h5">Recent payments</h2>
+<div class="list-group">
+  {% for p in payments %}
+    <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
+      <div>
+        <div class="fw-semibold">{{ p.lease.tenant }}</div>
+        <div class="small text-body-secondary">
+          {{ p.lease.unit }} &middot; {{ p.period|date:"F Y" }} &middot; {{ p.get_method_display }}
+          {% if p.reference %}&middot; {{ p.reference }}{% endif %} &middot; paid {{ p.paid_on|date:"j M Y" }}
+        </div>
+      </div>
+      <div class="text-end">
+        <div class="fw-semibold">KES {{ p.amount }}</div>
+        <a href="{% url 'payment_edit' p.pk %}" class="small">Edit</a> &middot;
+        <a href="{% url 'payment_delete' p.pk %}" class="small text-danger">Delete</a>
+      </div>
+    </div>
+  {% empty %}
+    <div class="list-group-item text-body-secondary">No payments recorded yet.</div>
+  {% endfor %}
+</div>
+{% endblock %}

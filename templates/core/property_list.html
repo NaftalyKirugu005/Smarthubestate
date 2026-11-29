@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Properties &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <h1 class="h3 m-0">Properties</h1>
+  <a href="{% url 'property_create' %}" class="btn btn-primary">Add property</a>
+</div>
+
+<div class="list-group">
+  {% for p in properties %}
+    <a href="{% url 'property_detail' p.pk %}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
+      <div>
+        <div class="fw-semibold">{{ p.name }}</div>
+        <div class="small text-body-secondary">{{ p.address }}</div>
+      </div>
+      <span class="badge text-bg-secondary">{{ p.unit_count }} unit{{ p.unit_count|pluralize }}</span>
+    </a>
+  {% empty %}
+    <div class="list-group-item text-body-secondary">No properties yet. Click "Add property" to start.</div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ tenant }} &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<a href="{% url 'tenant_list' %}" class="small">&larr; All tenants</a>
+
+<div class="d-flex justify-content-between align-items-start gap-2 mt-2 mb-3">
+  <div>
+    <h1 class="h3 mb-1">{{ tenant }}</h1>
+    <div class="text-body-secondary">
+      Username: {{ tenant.user.username }}{% if tenant.user.phone %} &middot; {{ tenant.user.phone }}{% endif %}{% if tenant.user.email %} &middot; {{ tenant.user.email }}{% endif %}
+    </div>
+    {% if tenant.national_id %}<div class="small text-body-secondary">National ID: {{ tenant.national_id }}</div>{% endif %}
+    {% if tenant.emergency_contact_name %}<div class="small text-body-secondary">Emergency contact: {{ tenant.emergency_contact_name }} {{ tenant.emergency_contact_phone }}</div>{% endif %}
+  </div>
+  <a href="{% url 'tenant_edit' tenant.pk %}" class="btn btn-outline-secondary btn-sm">Edit details</a>
+</div>
+
+<h2 class="h5">Current lease</h2>
+{% if active_lease %}
+  <div class="card mb-4"><div class="card-body">
+    <div class="d-flex justify-content-between align-items-start gap-2">
+      <div>
+        <div class="fw-semibold">{{ active_lease.unit }}</div>
+        <div class="text-body-secondary">
+          KES {{ active_lease.rent_amount }} per month, due on day {{ active_lease.due_day }}
+          &middot; since {{ active_lease.start_date|date:"j M Y" }} &middot; deposit KES {{ active_lease.deposit }}
+        </div>
+        {% if billing %}
+          <div class="mt-2">
+            {% if billing.balance > 0 %}
+              <span class="badge text-bg-danger">KES {{ billing.balance }} owed</span>
+            {% else %}
+              <span class="badge text-bg-success">Up to date</span>
+            {% endif %}
+            {% if billing.next_due %}<span class="small text-body-secondary ms-2">Next rent due {{ billing.next_due|date:"j M Y" }}</span>{% endif %}
+          </div>
+        {% endif %}
+      </div>
+      <a href="{% url 'lease_end' active_lease.pk %}" class="btn btn-outline-danger btn-sm">End lease</a>
+    </div>
+  </div></div>
+{% else %}
+  <div class="alert alert-secondary">No active lease. This tenant has moved out.</div>
+{% endif %}
+
+<h2 class="h5">All leases</h2>
+<ul class="list-group mb-4">
+  {% for l in leases %}
+    <li class="list-group-item d-flex justify-content-between align-items-center">
+      <span>{{ l.unit }} &middot; {{ l.start_date|date:"j M Y" }}{% if l.end_date %} to {{ l.end_date|date:"j M Y" }}{% endif %}</span>
+      {% if l.is_active %}<span class="badge text-bg-success">Active</span>{% else %}<span class="badge text-bg-secondary">Ended</span>{% endif %}
+    </li>
+  {% endfor %}
+</ul>
+
+<h2 class="h5">Payments</h2>
+<ul class="list-group mb-4">
+  {% for p in payments %}
+    <li class="list-group-item d-flex justify-content-between">
+      <span>{{ p.period|date:"F Y" }} &middot; {{ p.get_method_display }}{% if p.reference %} &middot; {{ p.reference }}{% endif %}</span>
+      <span>KES {{ p.amount }}</span>
+    </li>
+  {% empty %}
+    <li class="list-group-item text-body-secondary">No payments yet.</li>
+  {% endfor %}
+</ul>
+
+<h2 class="h5">Maintenance requests</h2>
+<ul class="list-group">
+  {% for r in maintenance %}
+    <a href="{% url 'maintenance_detail' r.pk %}" class="list-group-item list-group-item-action d-flex justify-content-between">
+      <span>{{ r.title }}</span>
+      <span class="badge text-bg-secondary">{{ r.get_status_display }}</span>
+    </a>
+  {% empty %}
+    <li class="list-group-item text-body-secondary">No requests.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Register tenant &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<a href="{% url 'tenant_list' %}" class="small">&larr; All tenants</a>
+<h1 class="h3 mt-2 mb-3">Register tenant</h1>
+
+{% if not has_units %}
+  <div class="alert alert-warning">
+    You have no vacant units. <a href="{% url 'property_list' %}">Add a property or unit</a> first.
+  </div>
+{% else %}
+  <form method="post" class="card card-body">
+    {% csrf_token %}
+    <div class="row">
+      {% for field in form %}
+        <div class="col-12 col-md-6 mb-3">
+          <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+          {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+        </div>
+      {% endfor %}
+    </div>
+    <div class="d-flex gap-2">
+      <button type="submit" class="btn btn-primary">Register tenant</button>
+      <a href="{% url 'tenant_list' %}" class="btn btn-outline-secondary">Cancel</a>
+    </div>
+  </form>
+{% endif %}
+{% endblock %}

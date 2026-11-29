@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Dashboard &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <h1 class="h3 m-0">Landlord dashboard</h1>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{% url 'property_list' %}" class="btn btn-outline-primary btn-sm">Properties</a>
+    <a href="{% url 'tenant_list' %}" class="btn btn-outline-primary btn-sm">Tenants</a>
+    <a href="{% url 'payment_list' %}" class="btn btn-outline-primary btn-sm">Payments</a>
+    <a href="{% url 'maintenance_list' %}" class="btn btn-outline-primary btn-sm">Maintenance</a>
+    <a href="{% url 'caretaker_list' %}" class="btn btn-outline-primary btn-sm">Caretakers</a>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Properties</div><div class="fs-3 fw-semibold">{{ property_count }}</div>
+  </div></div></div>
+  <div class="col-6 col-md-3"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Units</div><div class="fs-3 fw-semibold">{{ unit_count }}</div>
+  </div></div></div>
+  <div class="col-6 col-md-3"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Occupied</div><div class="fs-3 fw-semibold">{{ occupied_count }}</div>
+  </div></div></div>
+  <div class="col-6 col-md-3"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Open requests</div><div class="fs-3 fw-semibold">{{ open_requests }}</div>
+  </div></div></div>
+</div>
+
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h2 class="h5 m-0">Your properties</h2>
+  <a href="{% url 'property_list' %}" class="btn btn-outline-primary btn-sm">Manage properties</a>
+</div>
+<ul class="list-group">
+  {% for p in properties %}
+    <li class="list-group-item">{{ p.name }} <span class="text-body-secondary">&middot; {{ p.address }}</span></li>
+  {% empty %}
+    <li class="list-group-item text-body-secondary">No properties yet. Click "Manage properties" to add one.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

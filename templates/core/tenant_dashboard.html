@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}My home &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<h1 class="h3 mb-4">My home</h1>
+
+{% if lease %}
+  <div class="card mb-4"><div class="card-body">
+    <div class="fw-semibold">{{ lease.unit }}</div>
+    <div class="text-body-secondary">
+      Rent KES {{ lease.rent_amount }} per month, due on day {{ lease.due_day }}.
+    </div>
+  </div></div>
+{% else %}
+  <div class="alert alert-info">You don't have an active lease yet. Please contact your landlord.</div>
+{% endif %}
+
+{% if billing %}
+<div class="row g-3 mb-4">
+  <div class="col-6"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">{% if billing.balance > 0 %}Amount owed{% else %}Balance{% endif %}</div>
+    <div class="fs-4 fw-semibold{% if billing.balance > 0 %} text-danger{% endif %}">KES {% if billing.balance > 0 %}{{ billing.balance }}{% else %}0.00{% endif %}</div>
+  </div></div></div>
+  <div class="col-6"><div class="card"><div class="card-body">
+    <div class="small text-body-secondary">Next rent due</div>
+    <div class="fs-4 fw-semibold">{% if billing.next_due %}{{ billing.next_due|date:"j M Y" }}{% else %}-{% endif %}</div>
+  </div></div></div>
+</div>
+{% endif %}
+
+<h2 class="h5">Recent payments</h2>
+<ul class="list-group mb-4">
+  {% for p in payments %}
+    <li class="list-group-item d-flex justify-content-between">
+      <span>{{ p.period|date:"F Y" }} &middot; {{ p.get_method_display }}</span>
+      <span>KES {{ p.amount }}</span>
+    </li>
+  {% empty %}
+    <li class="list-group-item text-body-secondary">No payments recorded yet.</li>
+  {% endfor %}
+</ul>
+
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h2 class="h5 m-0">My maintenance requests</h2>
+  <div class="d-flex gap-2">
+    <a href="{% url 'maintenance_list' %}" class="btn btn-outline-secondary btn-sm">View all</a>
+    <a href="{% url 'maintenance_create' %}" class="btn btn-primary btn-sm">Report a problem</a>
+  </div>
+</div>
+<ul class="list-group">
+  {% for r in maintenance %}
+    <li class="list-group-item d-flex justify-content-between">
+      <span>{{ r.title }}</span>
+      <span class="badge text-bg-secondary">{{ r.get_status_display }}</span>
+    </li>
+  {% empty %}
+    <li class="list-group-item text-body-secondary">No requests yet.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

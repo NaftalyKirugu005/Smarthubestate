@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Dashboard &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<h1 class="h3 mb-4">Caretaker dashboard</h1>
+
+<p class="text-body-secondary">
+  {{ open_count }} open request{{ open_count|pluralize }} across
+  {{ properties|length }} propert{{ properties|length|pluralize:"y,ies" }}.
+</p>
+
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h2 class="h5 m-0">Open maintenance requests</h2>
+  <a href="{% url 'maintenance_list' %}" class="btn btn-outline-primary btn-sm">View all</a>
+</div>
+<ul class="list-group">
+  {% for r in open_requests %}
+    <li class="list-group-item d-flex justify-content-between align-items-start gap-2">
+      <div>
+        <div class="fw-semibold">{{ r.title }}</div>
+        <div class="small text-body-secondary">{{ r.unit }} &middot; {{ r.tenant }}</div>
+      </div>
+      <span class="badge text-bg-secondary">{{ r.get_priority_display }}</span>
+    </li>
+  {% empty %}
+    <li class="list-group-item text-body-secondary">Nothing open. All clear.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

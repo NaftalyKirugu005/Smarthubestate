@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ rental_property.name }} &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<a href="{% url 'property_list' %}" class="small">&larr; All properties</a>
+<h1 class="h3 mt-2">{{ rental_property.name }}</h1>
+<p class="text-body-secondary">
+  {{ rental_property.address }} &middot; Caretaker: {{ rental_property.caretaker|default:"none" }}
+  &middot; <a href="{% url 'property_edit' rental_property.pk %}">Edit</a>
+</p>
+
+<div class="row g-4">
+  <div class="col-12 col-lg-7">
+    <h2 class="h5">Units</h2>
+    <ul class="list-group">
+      {% for u in units %}
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          <div>
+            <div class="fw-semibold">{{ u.unit_number }}
+              <a href="{% url 'unit_edit' u.pk %}" class="small fw-normal ms-2">Edit</a>
+              {% if not u.is_occupied %}<a href="{% url 'unit_delete' u.pk %}" class="small fw-normal ms-2 text-danger">Delete</a>{% endif %}
+            </div>
+            <div class="small text-body-secondary">{{ u.bedrooms }} bedroom{{ u.bedrooms|pluralize }} &middot; KES {{ u.monthly_rent }} per month</div>
+          </div>
+          {% if u.is_occupied %}
+            <span class="badge text-bg-success">Occupied</span>
+          {% else %}
+            <span class="badge text-bg-secondary">Vacant</span>
+          {% endif %}
+        </li>
+      {% empty %}
+        <li class="list-group-item text-body-secondary">No units yet. Add the first one.</li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <div class="col-12 col-lg-5">
+    <h2 class="h5">Add a unit</h2>
+    <form method="post" class="card card-body">
+      {% csrf_token %}
+      {% for field in form %}
+        <div class="mb-3">
+          <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+          {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+        </div>
+      {% endfor %}
+      <button type="submit" class="btn btn-primary">Add unit</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

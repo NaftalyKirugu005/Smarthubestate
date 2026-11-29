@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }} &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<a href="{% url 'maintenance_list' %}" class="small">&larr; All requests</a>
+
+<div class="d-flex justify-content-between align-items-start gap-2 mt-2">
+  <div>
+    <h1 class="h3 mb-1">{{ item.title }}</h1>
+    <div class="text-body-secondary">
+      {{ item.unit }} &middot; reported by {{ item.tenant }} on {{ item.created_at|date:"j M Y" }}
+    </div>
+    <div class="text-body-secondary">
+      {% if item.assigned_to %}Assigned to {{ item.assigned_to }}{% else %}Not assigned yet{% endif %}
+    </div>
+  </div>
+  <div class="d-flex flex-column align-items-end gap-1">
+    <span class="badge {% if item.status == 'open' %}text-bg-primary{% elif item.status == 'in_progress' %}text-bg-info{% elif item.status == 'resolved' %}text-bg-success{% else %}text-bg-secondary{% endif %}">{{ item.get_status_display }}</span>
+    <span class="badge {% if item.priority == 'urgent' %}text-bg-danger{% elif item.priority == 'high' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">{{ item.get_priority_display }}</span>
+  </div>
+</div>
+
+<div class="card card-body my-4">{{ item.description|linebreaks }}</div>
+
+<div class="row g-4">
+  <div class="col-12 col-lg-{% if can_manage %}7{% else %}12{% endif %}">
+    <h2 class="h5">Comments</h2>
+    <ul class="list-group mb-3">
+      {% for c in comments %}
+        <li class="list-group-item">
+          <div class="small text-body-secondary">
+            {{ c.author.get_full_name|default:c.author.username }} &middot; {{ c.author.get_role_display }} &middot; {{ c.created_at|date:"j M Y, H:i" }}
+          </div>
+          <div>{{ c.body|linebreaksbr }}</div>
+        </li>
+      {% empty %}
+        <li class="list-group-item text-body-secondary">No comments yet.</li>
+      {% endfor %}
+    </ul>
+
+    <form method="post" class="card card-body">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="comment">
+      {% for field in comment_form %}
+        <div class="mb-3">
+          <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+        </div>
+      {% endfor %}
+      <button type="submit" class="btn btn-primary align-self-start">Post comment</button>
+    </form>
+  </div>
+
+  {% if can_manage %}
+    <div class="col-12 col-lg-5">
+      <h2 class="h5">Update request</h2>
+      <form method="post" class="card card-body">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update">
+        {% for field in update_form %}
+          <div class="mb-3">
+            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-primary align-self-start">Save changes</button>
+      </form>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

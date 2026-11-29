@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}End lease &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-md-8 col-lg-6">
+    <h1 class="h3 mb-3">End lease</h1>
+    <div class="card card-body mb-3">
+      <div class="fw-semibold">{{ lease.tenant }}</div>
+      <div class="text-body-secondary">{{ lease.unit }} &middot; since {{ lease.start_date|date:"j M Y" }}</div>
+      <div class="mt-2">Deposit held: KES {{ lease.deposit }}. Refunds aren't tracked in the system yet, so settle the deposit separately.</div>
+    </div>
+    {% if balance > 0 %}
+      <div class="alert alert-warning">This tenant still owes KES {{ balance }}. Ending the lease will not erase that amount, so settle it before they leave.</div>
+    {% endif %}
+    <form method="post" class="card card-body">
+      {% csrf_token %}
+      {% for field in form %}
+        <div class="mb-3">
+          <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+        </div>
+      {% endfor %}
+      <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-danger">End lease</button>
+        <a href="{% url 'tenant_detail' lease.tenant_id %}" class="btn btn-outline-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
