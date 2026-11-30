@@ -168,3 +168,32 @@ def send_welcome(request, user):
         f"SmartEstateHub"
     )
     notify(user, subject, body)
+
+def notify_payment_submitted(request, payment):
+    lease = payment.lease
+    landlord = lease.unit.rental_property.landlord
+    link = _link(request, "payment_list")
+    subject = f"Payment to confirm: KES {payment.amount:,.2f} from {lease.tenant}"
+    body = (
+        f"{lease.tenant} says they paid KES {payment.amount:,.2f} for {lease.unit} "
+        f"({payment.period:%B %Y}) by {payment.get_method_display()}.\n\n"
+        f"Reference: {payment.reference}\n"
+        f"Date paid: {payment.paid_on:%d %B %Y}\n\n"
+        f"Check it against your M-Pesa or bank statement, then confirm or reject it here: {link}"
+    )
+    sms = f"SmartEstateHub: {lease.tenant} reports paying KES {payment.amount:,.0f} for {lease.unit}. Please confirm."
+    notify(landlord, subject, body, sms_text=sms[:160])
+
+
+def notify_payment_rejected(request, payment):
+    lease = payment.lease
+    user = lease.tenant.user
+    subject = "Your payment could not be confirmed"
+    body = (
+        f"Hello {user.first_name or user.username},\n\n"
+        f"Your landlord could not confirm your payment of KES {payment.amount:,.2f} "
+        f"(reference {payment.reference}) for {lease.unit}.\n\n"
+        f"If you think this is a mistake, please contact your landlord or send the details again.\n\n"
+        f"SmartEstateHub"
+    )
+    notify(user, subject, body)

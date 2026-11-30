@@ -4,6 +4,8 @@ from decimal import Decimal
 from django.db.models import Sum
 from django.utils import timezone
 
+from .models import Payment
+
 
 def months_due(lease, today=None):
     """How many monthly rent payments have fallen due on this lease so far."""
@@ -27,7 +29,7 @@ def months_due(lease, today=None):
 def lease_balance(lease, today=None):
     """Returns (expected, paid, balance). A positive balance means the tenant owes rent."""
     expected = lease.rent_amount * months_due(lease, today)
-    paid = lease.payments.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    paid = lease.payments.filter(status=Payment.Status.CONFIRMED).aggregate(total=Sum("amount"))["total"] or Decimal("0")
     return expected, paid, expected - paid
 
 def next_due_date(lease, today=None):

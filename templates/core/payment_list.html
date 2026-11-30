@@ -6,6 +6,30 @@
   <a href="{% url 'payment_create' %}" class="btn btn-primary">Record payment</a>
 </div>
 
+{% if pending %}
+<h2 class="h5">Waiting for your confirmation</h2>
+<div class="list-group mb-4">
+  {% for p in pending %}
+    <div class="list-group-item">
+      <div class="d-flex justify-content-between align-items-start gap-2">
+        <div>
+          <div class="fw-semibold">{{ p.lease.tenant }} &middot; KES {{ p.amount }}</div>
+          <div class="small text-body-secondary">
+            {{ p.lease.unit }} &middot; {{ p.period|date:"F Y" }} &middot; {{ p.get_method_display }}{% if p.bank_name %} ({{ p.get_bank_name_display }}){% endif %}
+            &middot; code {{ p.reference }} &middot; paid {{ p.paid_on|date:"j M Y" }}
+          </div>
+        </div>
+        <form method="post" action="{% url 'payment_review' p.pk %}" class="d-flex gap-2">
+          {% csrf_token %}
+          <button type="submit" name="decision" value="confirm" class="btn btn-success btn-sm">Confirm</button>
+          <button type="submit" name="decision" value="reject" class="btn btn-outline-danger btn-sm">Reject</button>
+        </form>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 <h2 class="h5">Behind on rent</h2>
 <div class="list-group mb-4">
   {% for row in arrears %}

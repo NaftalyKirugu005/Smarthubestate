@@ -1,22 +1,33 @@
 import csv
+import json
+import math
+import secrets
+from decimal import Decimal, InvalidOperation
 from datetime import date
 from functools import wraps
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
+from django.db import transaction
 from django.db.models import Count, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
 
 from .billing import lease_balance, next_due_date
+from .daraja import DarajaError, stk_push
 from .notifications import (
     notify_comment,
     notify_request_created,
     notify_request_updated,
+    notify_payment_rejected,
+    notify_payment_submitted,
     send_payment_receipt,
     send_welcome,
 )
@@ -32,10 +43,12 @@ from .forms import (
     PaymentForm,
     PropertyForm,
     TenantEditForm,
+    MpesaPayForm,
+    TenantPaymentForm,
     TenantRegistrationForm,
     UnitForm,
 )
-from .models import Lease, MaintenanceRequest, Payment, Property, Tenant, Unit, User
+from .models import Lease, MaintenanceRequest, MpesaRequest, Payment, Property, Tenant, Unit, User
 
 OPEN_STATUSES = [MaintenanceRequest.Status.OPEN, MaintenanceRequest.Status.IN_PROGRESS]
 
@@ -193,10 +206,15 @@ def payment_list(request):
         if balance > 0:
             arrears.append({"lease": lease, "expected": expected, "paid": paid, "balance": balance})
     arrears.sort(key=lambda row: row["balance"], reverse=True)
-    payments = Payment.objects.filter(
+    all_payments = Payment.objects.filter(
         lease__unit__rental_property__landlord=request.user
-    ).select_related("lease__tenant__user", "lease__unit__rental_property")[:50]
-    return render(request, "core/payment_list.html", {"arrears": arrears, "payments": payments})
+    ).select_related("lease__tenant__user", "lease__unit__rental_property")
+    context = {
+        "arrears": arrears,
+        "pending": all_payments.filter(status=Payment.Status.PENDING).order_by("created_at"),
+        "payments": all_payments.filter(status=Payment.Status.CONFIRMED)[:50],
+    }
+    return render(request, "core/payment_list.html", context)
 
 
 @role_required(User.Role.LANDLORD)
@@ -520,6 +538,7 @@ def safe_cell(value):
 def month_payments(user, first):
     return Payment.objects.filter(
         lease__unit__rental_property__landlord=user,
+        status=Payment.Status.CONFIRMED,
         paid_on__gte=first,
         paid_on__lt=shift_month(first, 1),
     )
@@ -626,3 +645,179 @@ def arrears_csv(request):
             ]
         )
     return response
+
+@role_required(User.Role.TENANT)
+def pay_rent(request):
+    tenant = Tenant.objects.filter(user=request.user).first()
+    lease = None
+    if tenant:
+        lease = (
+            tenant.leases.filter(is_active=True)
+            .select_related("unit__rental_property__landlord")
+            .first()
+        )
+    if lease is None:
+        return render(request, "core/pay_rent.html", {"lease": None})
+
+    rental_property = lease.unit.rental_property
+    expected, paid, balance = lease_balance(lease)
+    initial_amount = balance if balance > 0 else lease.rent_amount
+    form = TenantPaymentForm(request.POST or None, initial={"amount": initial_amount})
+    if request.method == "POST" and form.is_valid():
+        payment = form.save(commit=False)
+        payment.lease = lease
+        payment.status = Payment.Status.PENDING
+        payment.recorded_by = request.user
+        payment.save()
+        notify_payment_submitted(request, payment)
+        messages.success(request, "Thank you. Your landlord will check and confirm your payment.")
+        return redirect("tenant_dashboard")
+    context = {
+        "lease": lease,
+        "rental_property": rental_property,
+        "balance": balance,
+        "form": form,
+        "mpesa_enabled": settings.MPESA_ENABLED,
+        "mpesa_form": MpesaPayForm(
+            initial={"phone": request.user.phone, "amount": math.ceil(initial_amount)}
+        ),
+        "stk_requests": lease.mpesa_requests.all()[:5],
+        "has_pending_stk": lease.mpesa_requests.filter(
+            status=MpesaRequest.Status.PENDING
+        ).exists(),
+        "has_instructions": bool(
+            rental_property.mpesa_paybill
+            or rental_property.mpesa_till
+            or rental_property.bank_account_number
+        ),
+    }
+    return render(request, "core/pay_rent.html", context)
+
+
+@role_required(User.Role.LANDLORD)
+@require_POST
+def payment_review(request, pk):
+    payment = landlord_payment_or_404(request.user, pk)
+    if payment.status != Payment.Status.PENDING:
+        messages.warning(request, "That payment has already been reviewed.")
+        return redirect("payment_list")
+    decision = request.POST.get("decision")
+    if decision == "confirm":
+        payment.status = Payment.Status.CONFIRMED
+        payment.save(update_fields=["status"])
+        send_payment_receipt(request, payment)
+        messages.success(request, "Payment confirmed. The tenant has been sent a receipt.")
+    elif decision == "reject":
+        payment.status = Payment.Status.REJECTED
+        payment.save(update_fields=["status"])
+        notify_payment_rejected(request, payment)
+        messages.success(request, "Payment rejected. The tenant has been notified.")
+    return redirect("payment_list")
+
+@role_required(User.Role.TENANT)
+@require_POST
+def mpesa_pay(request):
+    if not settings.MPESA_ENABLED:
+        messages.warning(request, "Paying with M-Pesa here is not switched on yet.")
+        return redirect("pay_rent")
+    tenant = Tenant.objects.filter(user=request.user).first()
+    lease = tenant.leases.filter(is_active=True).select_related("unit").first() if tenant else None
+    if lease is None:
+        return redirect("pay_rent")
+
+    form = MpesaPayForm(request.POST)
+    if not form.is_valid():
+        problems = " ".join(error for errors in form.errors.values() for error in errors)
+        messages.warning(request, problems)
+        return redirect("pay_rent")
+
+    callback_url = (
+        f"{settings.MPESA_CALLBACK_BASE.rstrip('/')}/pay/callback/{settings.MPESA_CALLBACK_TOKEN}/"
+    )
+    try:
+        data = stk_push(
+            phone=form.cleaned_data["phone"],
+            amount=form.cleaned_data["amount"],
+            account_reference=lease.unit.unit_number,
+            description="Rent",
+            callback_url=callback_url,
+        )
+    except DarajaError as error:
+        messages.warning(request, str(error))
+        return redirect("pay_rent")
+
+    MpesaRequest.objects.create(
+        lease=lease,
+        phone=form.cleaned_data["phone"],
+        amount=form.cleaned_data["amount"],
+        merchant_request_id=data.get("MerchantRequestID", ""),
+        checkout_request_id=data["CheckoutRequestID"],
+    )
+    messages.success(request, "Check your phone and enter your M-Pesa PIN to finish paying.")
+    return redirect("pay_rent")
+
+
+@csrf_exempt
+@require_POST
+def mpesa_callback(request, token):
+    """Safaricom calls this with the result of an STK Push."""
+    if not settings.MPESA_ENABLED or not secrets.compare_digest(
+        token, settings.MPESA_CALLBACK_TOKEN
+    ):
+        raise Http404
+    accepted = JsonResponse({"ResultCode": 0, "ResultDesc": "Accepted"})
+    try:
+        data = json.loads(request.body)["Body"]["stkCallback"]
+        checkout_id = data["CheckoutRequestID"]
+        result_code = int(data["ResultCode"])
+    except (ValueError, KeyError, TypeError):
+        return accepted
+
+    with transaction.atomic():
+        stk = (
+            MpesaRequest.objects.select_for_update()
+            .select_related("lease__tenant__user", "lease__unit__rental_property")
+            .filter(checkout_request_id=checkout_id, status=MpesaRequest.Status.PENDING)
+            .first()
+        )
+        if stk is None:
+            return accepted
+        stk.result_code = result_code
+        stk.result_desc = str(data.get("ResultDesc", ""))[:255]
+        if result_code != 0:
+            stk.status = (
+                MpesaRequest.Status.CANCELLED if result_code == 1032 else MpesaRequest.Status.FAILED
+            )
+            stk.save()
+            return accepted
+
+        items = {
+            item.get("Name"): item.get("Value")
+            for item in (data.get("CallbackMetadata") or {}).get("Item", [])
+            if isinstance(item, dict)
+        }
+        receipt = str(items.get("MpesaReceiptNumber", "")).strip().upper()
+        try:
+            amount = Decimal(str(items.get("Amount")))
+        except (InvalidOperation, ValueError):
+            amount = stk.amount
+        payment = None
+        if receipt and not Payment.objects.filter(reference__iexact=receipt).exists():
+            today = timezone.localdate()
+            payment = Payment.objects.create(
+                lease=stk.lease,
+                amount=amount,
+                paid_on=today,
+                period=today.replace(day=1),
+                method=Payment.Method.MPESA,
+                reference=receipt,
+                status=Payment.Status.CONFIRMED,
+            )
+        stk.status = MpesaRequest.Status.SUCCESS
+        stk.receipt = receipt
+        stk.payment = payment
+        stk.save()
+
+    if payment:
+        send_payment_receipt(request, payment)
+    return accepted

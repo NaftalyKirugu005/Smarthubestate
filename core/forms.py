@@ -1,3 +1,5 @@
+import re
+
 from django import forms
 from django.contrib.auth import password_validation
 from django.contrib.auth.forms import PasswordChangeForm
@@ -6,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 
+from .daraja import DarajaError, normalize_phone
 from .people import caretakers_of
 from .models import (
     Lease,
@@ -32,7 +35,17 @@ class BootstrapFormMixin:
 class PropertyForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = Property
-        fields = ["name", "address", "caretaker"]
+        fields = [
+            "name",
+            "address",
+            "caretaker",
+            "mpesa_paybill",
+            "mpesa_till",
+            "bank_name",
+            "bank_account_name",
+            "bank_account_number",
+            "payment_notes",
+        ]
 
     def __init__(self, *args, landlord, **kwargs):
         super().__init__(*args, **kwargs)
@@ -153,7 +166,7 @@ class TenantRegistrationForm(BootstrapFormMixin, forms.Form):
 class PaymentForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = Payment
-        fields = ["lease", "amount", "paid_on", "period", "method", "reference"]
+        fields = ["lease", "amount", "paid_on", "period", "method", "bank_name", "reference"]
         widgets = {
             "paid_on": forms.DateInput(attrs={"type": "date"}),
             "period": forms.DateInput(attrs={"type": "date"}),
@@ -325,7 +338,7 @@ class LeaseEndForm(BootstrapFormMixin, forms.Form):
 class PaymentEditForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = Payment
-        fields = ["amount", "paid_on", "period", "method", "reference"]
+        fields = ["amount", "paid_on", "period", "method", "bank_name", "reference"]
         widgets = {
             "paid_on": forms.DateInput(attrs={"type": "date"}),
             "period": forms.DateInput(attrs={"type": "date"}),
@@ -350,3 +363,64 @@ class PaymentEditForm(BootstrapFormMixin, forms.ModelForm):
         if reference and duplicate:
             raise ValidationError("A payment with this reference is already recorded.")
         return reference
+
+class TenantPaymentForm(PaymentEditForm):
+    """What a tenant fills in to tell their landlord they have paid."""
+
+    class Meta(PaymentEditForm.Meta):
+        fields = ["method", "bank_name", "amount", "paid_on", "period", "reference"]
+        labels = {
+            "amount": "Amount paid (KES)",
+            "paid_on": "Date paid",
+            "period": "Rent month",
+            "reference": "M-Pesa code or reference",
+            "bank_name": "Bank",
+        }
+        help_texts = {
+            "period": "Pick any day in the month this payment is for.",
+            "reference": "The confirmation code from your M-Pesa SMS, or your bank reference.",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        allowed = (Payment.Method.MPESA, Payment.Method.AIRTEL, Payment.Method.BANK)
+        self.fields["method"].choices = [c for c in Payment.Method.choices if c[0] in allowed]
+        self.fields["paid_on"].initial = timezone.localdate
+        self.fields["period"].initial = timezone.localdate
+
+    def clean(self):
+        cleaned = super().clean()
+        method = cleaned.get("method")
+        reference = cleaned.get("reference", "")
+        if method and not reference:
+            self.add_error(
+                "reference", "Enter the confirmation code or reference so your landlord can check it."
+            )
+        if method == Payment.Method.MPESA and reference:
+            code = reference.upper()
+            if re.fullmatch(r"[A-Z0-9]{10}", code):
+                cleaned["reference"] = code
+            else:
+                self.add_error(
+                    "reference", "M-Pesa codes are 10 letters and numbers, for example SKL4X7QW2A."
+                )
+        if method == Payment.Method.BANK and not cleaned.get("bank_name"):
+            self.add_error("bank_name", "Choose the bank.")
+        return cleaned
+
+class MpesaPayForm(BootstrapFormMixin, forms.Form):
+    phone = forms.CharField(
+        label="M-Pesa phone number",
+        max_length=20,
+        help_text="The Safaricom number that will get the prompt, for example 0712345678.",
+    )
+    # 250,000 is M-Pesa's limit for one transaction.
+    amount = forms.IntegerField(
+        label="Amount (KES)", min_value=1, max_value=250000, help_text="Whole shillings."
+    )
+
+    def clean_phone(self):
+        try:
+            return normalize_phone(self.cleaned_data["phone"])
+        except DarajaError as error:
+            raise ValidationError(str(error))

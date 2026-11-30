@@ -35,6 +35,21 @@ class User(AbstractUser):
         return f"{self.get_full_name() or self.username} ({self.get_role_display()})"
 
 
+KENYAN_BANKS = [
+    ("equity", "Equity Bank"),
+    ("kcb", "KCB Bank"),
+    ("coop", "Co-operative Bank"),
+    ("ncba", "NCBA Bank"),
+    ("absa", "Absa Bank Kenya"),
+    ("stanbic", "Stanbic Bank"),
+    ("im", "I&M Bank"),
+    ("family", "Family Bank"),
+    ("dtb", "Diamond Trust Bank (DTB)"),
+    ("stanchart", "Standard Chartered Kenya"),
+    ("other", "Other bank"),
+]
+
+
 class Property(models.Model):
     landlord = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -52,6 +67,17 @@ class Property(models.Model):
     )
     name = models.CharField(max_length=120)
     address = models.CharField(max_length=255)
+    mpesa_paybill = models.CharField("M-Pesa Paybill number", max_length=12, blank=True)
+    mpesa_till = models.CharField("M-Pesa Till number (Buy Goods)", max_length=12, blank=True)
+    bank_name = models.CharField("Bank", max_length=40, blank=True, choices=KENYAN_BANKS)
+    bank_account_name = models.CharField("Bank account name", max_length=120, blank=True)
+    bank_account_number = models.CharField("Bank account number", max_length=30, blank=True)
+    payment_notes = models.CharField(
+        "Payment instructions",
+        max_length=200,
+        blank=True,
+        help_text="For example: use your unit number as the account number.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -144,14 +170,25 @@ class Lease(models.Model):
 class Payment(models.Model):
     class Method(models.TextChoices):
         MPESA = "mpesa", "M-Pesa"
+        AIRTEL = "airtel", "Airtel Money"
         BANK = "bank", "Bank transfer"
+        CHEQUE = "cheque", "Cheque"
         CASH = "cash", "Cash"
+
+    class Status(models.TextChoices):
+        CONFIRMED = "confirmed", "Confirmed"
+        PENDING = "pending", "Awaiting confirmation"
+        REJECTED = "rejected", "Rejected"
 
     lease = models.ForeignKey(Lease, on_delete=models.PROTECT, related_name="payments")
     amount = models.DecimalField(max_digits=10, decimal_places=2, help_text="KES")
     paid_on = models.DateField()
     period = models.DateField(help_text="First day of the month this payment covers")
     method = models.CharField(max_length=10, choices=Method.choices, default=Method.MPESA)
+    bank_name = models.CharField(
+        max_length=40, blank=True, choices=KENYAN_BANKS, help_text="Only for bank transfers."
+    )
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.CONFIRMED)
     reference = models.CharField(
         max_length=40, blank=True, help_text="M-Pesa confirmation code or bank reference"
     )
@@ -241,3 +278,34 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.get_channel_display()} to {self.recipient} ({self.get_status_display()})"
+
+
+class MpesaRequest(models.Model):
+    """One M-Pesa STK Push prompt sent to a tenant's phone."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Waiting for PIN"
+        SUCCESS = "success", "Paid"
+        FAILED = "failed", "Failed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    lease = models.ForeignKey(Lease, on_delete=models.PROTECT, related_name="mpesa_requests")
+    phone = models.CharField(max_length=12)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    merchant_request_id = models.CharField(max_length=60, blank=True)
+    checkout_request_id = models.CharField(max_length=60, unique=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    result_code = models.IntegerField(null=True, blank=True)
+    result_desc = models.CharField(max_length=255, blank=True)
+    receipt = models.CharField(max_length=20, blank=True)
+    payment = models.OneToOneField(
+        Payment, null=True, blank=True, on_delete=models.SET_NULL, related_name="mpesa_request"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"KES {self.amount} from {self.phone} ({self.get_status_display()})"

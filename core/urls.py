@@ -36,4 +36,8 @@ urlpatterns = [
     path("landlord/reports/", views.reports, name="reports"),
     path("landlord/reports/payments.csv", views.payments_csv, name="payments_csv"),
     path("landlord/reports/arrears.csv", views.arrears_csv, name="arrears_csv"),
+    path("pay/", views.pay_rent, name="pay_rent"),
+    path("landlord/payments/<int:pk>/review/", views.payment_review, name="payment_review"),
+    path("pay/mpesa/", views.mpesa_pay, name="mpesa_pay"),
+    path("pay/callback/<str:token>/", views.mpesa_callback, name="mpesa_callback"),
 ]

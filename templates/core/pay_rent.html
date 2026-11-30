@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Pay rent &middot; SmartEstateHub{% endblock %}
+{% block content %}
+<a href="{% url 'tenant_dashboard' %}" class="small">&larr; My home</a>
+<h1 class="h3 mt-2 mb-3">Pay rent</h1>
+
+{% if not lease %}
+  <div class="alert alert-info">You don't have an active lease yet, so there is nothing to pay. Please contact your landlord.</div>
+{% else %}
+  <div class="card mb-4"><div class="card-body">
+    <div class="fw-semibold">{{ lease.unit }}</div>
+    <div class="text-body-secondary">
+      Rent KES {{ lease.rent_amount }} per month, due on day {{ lease.due_day }}.
+      {% if balance > 0 %}<span class="text-danger fw-semibold">You owe KES {{ balance }}.</span>{% else %}You are up to date.{% endif %}
+    </div>
+  </div></div>
+
+  <h2 class="h5">How to pay</h2>
+  {% if has_instructions %}
+    <div class="row g-3 mb-3">
+      {% if rental_property.mpesa_paybill %}
+        <div class="col-12 col-md-6"><div class="card h-100"><div class="card-body">
+          <div class="fw-semibold">M-Pesa Paybill</div>
+          <div class="fs-4">{{ rental_property.mpesa_paybill }}</div>
+          <div class="small text-body-secondary">On your phone: Lipa na M-Pesa, then Paybill.</div>
+        </div></div></div>
+      {% endif %}
+      {% if rental_property.mpesa_till %}
+        <div class="col-12 col-md-6"><div class="card h-100"><div class="card-body">
+          <div class="fw-semibold">M-Pesa Till (Buy Goods)</div>
+          <div class="fs-4">{{ rental_property.mpesa_till }}</div>
+          <div class="small text-body-secondary">On your phone: Lipa na M-Pesa, then Buy Goods and Services.</div>
+        </div></div></div>
+      {% endif %}
+      {% if rental_property.bank_account_number %}
+        <div class="col-12 col-md-6"><div class="card h-100"><div class="card-body">
+          <div class="fw-semibold">Bank transfer</div>
+          <div>{{ rental_property.get_bank_name_display }}</div>
+          <div>{{ rental_property.bank_account_name }}</div>
+          <div class="fs-5">{{ rental_property.bank_account_number }}</div>
+        </div></div></div>
+      {% endif %}
+    </div>
+    {% if rental_property.payment_notes %}<p class="text-body-secondary">{{ rental_property.payment_notes }}</p>{% endif %}
+  {% else %}
+    <div class="alert alert-warning">Your landlord hasn't added payment details yet. Please ask them how to pay.</div>
+  {% endif %}
+
+  <h2 class="h5 mt-4">Already paid? Tell your landlord</h2>
+  <p class="text-body-secondary">Enter the details of your payment. Your landlord will check it and confirm it.</p>
+  <form method="post" class="card card-body">
+    {% csrf_token %}
+    <div class="row">
+      {% for field in form %}
+        <div class="col-12 col-md-6 mb-3">
+          <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+          {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+        </div>
+      {% endfor %}
+    </div>
+    <div class="d-flex gap-2">
+      <button type="submit" class="btn btn-primary">Send to my landlord</button>
+      <a href="{% url 'tenant_dashboard' %}" class="btn btn-outline-secondary">Cancel</a>
+    </div>
+  </form>
+  <script>
+    (function () {
+      var method = document.getElementById("id_method");
+      var bank = document.getElementById("id_bank_name");
+      if (!method || !bank) { return; }
+      var row = bank.closest(".col-12");
+      function sync() { row.style.display = method.value === "bank" ? "" : "none"; }
+      method.addEventListener("change", sync);
+      sync();
+    })();
+  </script>
+{% endif %}
+{% endblock %}

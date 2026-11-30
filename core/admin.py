@@ -91,3 +91,13 @@ class MaintenanceRequestAdmin(admin.ModelAdmin):
 class NotificationAdmin(admin.ModelAdmin):
     list_display = ("recipient", "channel", "status", "created_at", "sent_at")
     list_filter = ("channel", "status")
+
+from .models import MpesaRequest  # noqa: E402
+
+
+@admin.register(MpesaRequest)
+class MpesaRequestAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "lease", "phone", "amount", "status", "receipt")
+    list_filter = ("status",)
+    search_fields = ("receipt", "checkout_request_id", "phone")
+    readonly_fields = ("created_at", "updated_at")

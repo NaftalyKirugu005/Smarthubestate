@@ -1,3 +1,4 @@
+import json
 from datetime import date, timedelta
 from decimal import Decimal
 from io import StringIO
@@ -5,13 +6,14 @@ from io import StringIO
 from django.core import mail
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from .billing import lease_balance, months_due, next_due_date
-from .forms import PaymentForm
-from .models import Lease, Notification, Payment, Property, Tenant, Unit, User
+from .daraja import DarajaError, normalize_phone
+from .forms import PaymentForm, TenantPaymentForm
+from .models import Lease, MpesaRequest, Notification, Payment, Property, Tenant, Unit, User
 
 
 def make_landlord(username="landlord"):
@@ -172,3 +174,144 @@ class ReminderTests(TestCase):
 
         call_command("send_rent_reminders", stdout=StringIO())
         self.assertEqual(len(mail.outbox), 1)
+
+class MpesaPaymentTests(TestCase):
+    def setUp(self):
+        landlord = make_landlord()
+        rental_property = Property.objects.create(landlord=landlord, name="G", address="x")
+        unit = Unit.objects.create(
+            rental_property=rental_property, unit_number="A1", monthly_rent=Decimal("10000")
+        )
+        user = User.objects.create_user(
+            username="tenant", password="pass-12345", role=User.Role.TENANT
+        )
+        self.tenant = Tenant.objects.create(user=user)
+        self.lease = Lease.objects.create(
+            tenant=self.tenant,
+            unit=unit,
+            start_date=date(2026, 1, 1),
+            rent_amount=Decimal("10000"),
+            due_day=5,
+        )
+
+    def form_data(self, **changes):
+        data = {
+            "method": "mpesa",
+            "bank_name": "",
+            "amount": "10000",
+            "paid_on": "2026-01-06",
+            "period": "2026-01-01",
+            "reference": "skl4x7qw2a",
+        }
+        data.update(changes)
+        return data
+
+    def test_pending_payments_do_not_reduce_the_balance(self):
+        Payment.objects.create(
+            lease=self.lease,
+            amount=Decimal("10000"),
+            paid_on=date(2026, 1, 6),
+            period=date(2026, 1, 1),
+            status=Payment.Status.PENDING,
+        )
+        expected, paid, balance = lease_balance(self.lease, date(2026, 1, 10))
+        self.assertEqual(balance, Decimal("10000"))
+
+    def test_mpesa_code_is_checked_and_uppercased(self):
+        form = TenantPaymentForm(self.form_data())
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["reference"], "SKL4X7QW2A")
+        bad = TenantPaymentForm(self.form_data(reference="12345"))
+        self.assertFalse(bad.is_valid())
+        self.assertIn("reference", bad.errors)
+
+    def test_bank_payment_needs_a_bank(self):
+        form = TenantPaymentForm(self.form_data(method="bank", reference="TRX998877"))
+        self.assertFalse(form.is_valid())
+        self.assertIn("bank_name", form.errors)
+
+class PhoneTests(TestCase):
+    def test_phone_numbers_are_normalised(self):
+        self.assertEqual(normalize_phone("0712345678"), "254712345678")
+        self.assertEqual(normalize_phone("+254712345678"), "254712345678")
+        self.assertEqual(normalize_phone("712345678"), "254712345678")
+        self.assertEqual(normalize_phone("0112345678"), "254112345678")
+        with self.assertRaises(DarajaError):
+            normalize_phone("12345")
+
+
+@override_settings(MPESA_ENABLED=True, MPESA_CALLBACK_TOKEN="secret-token")
+class StkCallbackTests(TestCase):
+    def setUp(self):
+        landlord = make_landlord()
+        rental_property = Property.objects.create(landlord=landlord, name="G", address="x")
+        unit = Unit.objects.create(
+            rental_property=rental_property, unit_number="A1", monthly_rent=Decimal("5000")
+        )
+        user = User.objects.create_user(
+            username="tenant",
+            password="pass-12345",
+            role=User.Role.TENANT,
+            email="tenant@example.com",
+        )
+        tenant = Tenant.objects.create(user=user)
+        self.lease = Lease.objects.create(
+            tenant=tenant,
+            unit=unit,
+            start_date=date(2026, 1, 1),
+            rent_amount=Decimal("5000"),
+            due_day=5,
+        )
+        self.stk = MpesaRequest.objects.create(
+            lease=self.lease,
+            phone="254712345678",
+            amount=Decimal("5000"),
+            checkout_request_id="ws_CO_123",
+        )
+
+    def post_callback(self, token="secret-token", code=0, receipt="SKL4X7QW2A"):
+        callback = {
+            "MerchantRequestID": "m1",
+            "CheckoutRequestID": "ws_CO_123",
+            "ResultCode": code,
+            "ResultDesc": "done",
+        }
+        if code == 0:
+            callback["CallbackMetadata"] = {
+                "Item": [
+                    {"Name": "Amount", "Value": 5000},
+                    {"Name": "MpesaReceiptNumber", "Value": receipt},
+                    {"Name": "PhoneNumber", "Value": 254712345678},
+                ]
+            }
+        return self.client.post(
+            f"/pay/callback/{token}/",
+            data=json.dumps({"Body": {"stkCallback": callback}}),
+            content_type="application/json",
+        )
+
+    def test_successful_payment_is_recorded(self):
+        response = self.post_callback()
+        self.assertEqual(response.status_code, 200)
+        payment = Payment.objects.get()
+        self.assertEqual(payment.reference, "SKL4X7QW2A")
+        self.assertEqual(payment.amount, Decimal("5000"))
+        self.assertEqual(payment.status, Payment.Status.CONFIRMED)
+        self.stk.refresh_from_db()
+        self.assertEqual(self.stk.status, MpesaRequest.Status.SUCCESS)
+
+    def test_a_repeated_callback_does_not_double_count(self):
+        self.post_callback()
+        self.post_callback()
+        self.assertEqual(Payment.objects.count(), 1)
+
+    def test_wrong_token_is_rejected(self):
+        response = self.post_callback(token="wrong")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(Payment.objects.count(), 0)
+
+    def test_cancelled_prompt_records_nothing(self):
+        self.post_callback(code=1032)
+        self.assertEqual(Payment.objects.count(), 0)
+        self.stk.refresh_from_db()
+        self.assertEqual(self.stk.status, MpesaRequest.Status.CANCELLED)

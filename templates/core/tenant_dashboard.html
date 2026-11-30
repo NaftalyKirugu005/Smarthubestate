@@ -27,12 +27,15 @@
 </div>
 {% endif %}
 
-<h2 class="h5">Recent payments</h2>
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h2 class="h5 m-0">Recent payments</h2>
+  <a href="{% url 'pay_rent' %}" class="btn btn-primary btn-sm">Pay rent</a>
+</div>
 <ul class="list-group mb-4">
   {% for p in payments %}
     <li class="list-group-item d-flex justify-content-between">
       <span>{{ p.period|date:"F Y" }} &middot; {{ p.get_method_display }}</span>
-      <span>KES {{ p.amount }}</span>
+      <span>KES {{ p.amount }}{% if p.status != 'confirmed' %} <span class="badge text-bg-warning">{{ p.get_status_display }}</span>{% endif %}</span>
     </li>
   {% empty %}
     <li class="list-group-item text-body-secondary">No payments recorded yet.</li>

@@ -201,3 +201,16 @@ if not DEBUG:
     CSRF_COOKIE_SECURE = True
     # Start at 0, then raise (for example 31536000) once HTTPS works everywhere.
     SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "0"))
+
+# M-Pesa (Daraja STK Push). Off unless MPESA_ENABLED=1 is set in .env.
+MPESA_ENABLED = os.environ.get("MPESA_ENABLED") == "1"
+MPESA_ENV = os.environ.get("MPESA_ENV", "sandbox")
+MPESA_CONSUMER_KEY = os.environ.get("MPESA_CONSUMER_KEY", "")
+MPESA_CONSUMER_SECRET = os.environ.get("MPESA_CONSUMER_SECRET", "")
+MPESA_SHORTCODE = os.environ.get("MPESA_SHORTCODE", "174379")
+MPESA_PASSKEY = os.environ.get("MPESA_PASSKEY", "")
+# For a Till number, set this to the till and keep the store number in MPESA_SHORTCODE.
+MPESA_PARTYB = os.environ.get("MPESA_PARTYB", "")
+MPESA_TRANSACTION_TYPE = os.environ.get("MPESA_TRANSACTION_TYPE", "CustomerPayBillOnline")
+MPESA_CALLBACK_BASE = os.environ.get("MPESA_CALLBACK_BASE", "")
+MPESA_CALLBACK_TOKEN = os.environ.get("MPESA_CALLBACK_TOKEN", "")
